@@ -1,5 +1,5 @@
 {
-  "WatchRoot": "\\10.179.248.16\\alr\\logfiles\\DirectDataLink_Underfill\\XML_Sorted\\Line_192",
+  "WatchRoot": "\\10.179.248.17\\alr\\logfiles\\DirectDataLink_Underfill\\XML_Sorted\\Line_192",
   "OutputRoot": "C:/VI/VIxml",
   "StationIds": [
     "0100_1_1_1"
@@ -26,8 +26,5 @@
   "MinFileBytes": 16,
   "StartupScan": true,
   "PollIntervalSec": 0,
-  "MaxLogLines": 300,
-  "ServiceName": "DDL-Request-Watcher",
-  "ServiceDisplayName": "DDL Request XML Watcher",
-  "ServiceDescription": "Monitor Line_192 station partReceived Request_*.xml and copy to output folder"
+  "MaxLogLines": 300
 }

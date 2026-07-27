@@ -239,19 +239,53 @@ function Test-IsUnderPath {
 }
 
 
+function Get-RelParts {
+    param([string]$FullPath)
+    $full = Normalize-FsPath -Path $FullPath
+    $root = $script:WatchRootFull.TrimEnd([char]92, [char]47)
+    if (-not $full.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) {
+        return @()
+    }
+    $rel = $full.Substring($root.Length).TrimStart([char]92, [char]47)
+    if ([string]::IsNullOrWhiteSpace($rel)) { return @() }
+    return @($rel -split '[\\/]' | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+}
+
+function Test-IsDateFolderName {
+    param([string]$Name)
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $false }
+    # yyyy or MM or dd
+    if ($Name -match '^\d{4}$') { return $true }
+    if ($Name -match '^\d{2}$') { return $true }
+    if ($Name -match '^\d{4}-\d{2}-\d{2}$') { return $true }
+    return $false
+}
+
+function Find-PartReceivedIndex {
+    param([string[]]$Parts, [string]$PartName)
+    for ($i = 0; $i -lt $Parts.Count; $i++) {
+        if ($Parts[$i].Equals($PartName, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return $i
+        }
+    }
+    return -1
+}
+
+function Get-StationIdFromParts {
+    param([string[]]$Parts, [string]$PartName)
+    # 期望: [可选日期段...] \ <StationId> \ partReceived \ ...
+    $pi = Find-PartReceivedIndex -Parts $Parts -PartName $PartName
+    if ($pi -lt 1) { return $null }
+    return $Parts[$pi - 1]
+}
+
 function Get-StationIdFromPath {
     param([string]$FullPath)
     try {
-        $full = Normalize-FsPath -Path $FullPath
-        $root = $script:WatchRootFull.TrimEnd([char]92, [char]47)
-        if (-not $full.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) {
-            return $null
-        }
-        $rel = $full.Substring($root.Length).TrimStart([char]92, [char]47)
-        if ([string]::IsNullOrWhiteSpace($rel)) { return $null }
-        $parts = $rel -split '[\\/]'
-        if ($parts.Count -lt 1) { return $null }
-        return $parts[0]
+        $parts = @(Get-RelParts -FullPath $FullPath)
+        if ($parts.Count -lt 2) { return $null }
+        $partName = [string]$script:Cfg['PartFolderName']
+        return (Get-StationIdFromParts -Parts $parts -PartName $partName)
     } catch {
         return $null
     }
@@ -275,6 +309,7 @@ function Test-IsTargetFile {
     param([string]$FullPath)
     if ([string]::IsNullOrWhiteSpace($FullPath)) { return $false }
     if (Test-IsUnderPath -Child $FullPath -Parent $script:OutputRootFull) { return $false }
+
     $name = [System.IO.Path]::GetFileName($FullPath)
     $ext = [System.IO.Path]::GetExtension($FullPath).ToLowerInvariant()
     $prefix = [string]$script:Cfg['FileNamePrefix']
@@ -282,24 +317,25 @@ function Test-IsTargetFile {
         return $false
     }
     if (-not $script:ExtSet.ContainsKey($ext)) { return $false }
-    $station = Get-StationIdFromPath -FullPath $FullPath
-    if (-not (Test-StationAllowed -StationId $station)) { return $false }
+
+    $parts = @(Get-RelParts -FullPath $FullPath)
     $partName = [string]$script:Cfg['PartFolderName']
-    $full = Normalize-FsPath -Path $FullPath
-    $root = $script:WatchRootFull.TrimEnd('\', '/')
-    if ($full.Length -le $root.Length) { return $false }
-    $rel = $full.Substring($root.Length).TrimStart('\', '/')
-    $parts = @($rel -split '[\\/]')
-    # parts[0]=station, parts[1]=partReceived, parts[2+]=file or subdirs
-    if ($parts.Count -lt 3) { return $false }
-    if (-not $parts[1].Equals($partName, [System.StringComparison]::OrdinalIgnoreCase)) {
-        return $false
-    }
+    $pi = Find-PartReceivedIndex -Parts $parts -PartName $partName
+    # 需要: ...\station\partReceived\file 或 ...\station\partReceived\sub\file
+    # 即 partReceived 后至少还有文件名一段
+    if ($pi -lt 1) { return $false }
+    if ($parts.Count -lt ($pi + 2)) { return $false }
+
+    $station = $parts[$pi - 1]
+    if (-not (Test-StationAllowed -StationId $station)) { return $false }
+
     if (-not [bool]$script:Cfg['IncludeSubfoldersUnderPart']) {
-        if ($parts.Count -ne 3) { return $false }
+        # station\partReceived\file.xml only (no subfolder under part)
+        if ($parts.Count -ne ($pi + 2)) { return $false }
     }
     return $true
 }
+
 
 function Test-FileUnlocked {
     param([string]$Path)
@@ -527,37 +563,41 @@ function Invoke-StartupScan {
     if (-not [bool]$script:Cfg['StartupScan']) { return }
     $prefix = [string]$script:Cfg['FileNamePrefix']
     $part = [string]$script:Cfg['PartFolderName']
-    $mode = ([string]$script:Cfg['StationIdMode']).ToLowerInvariant()
     $count = 0
+    $matched = 0
+
     Write-WatchLog -Status '信息' -Message 'startup scan begin'
-    $stations = @()
-    if ($mode -eq 'all') {
-        if (Test-Path -LiteralPath $script:WatchRootFull -PathType Container) {
-            $stations = @(Get-ChildItem -LiteralPath $script:WatchRootFull -Directory -ErrorAction SilentlyContinue |
-                    Where-Object { Test-StationAllowed -StationId $_.Name } |
-                    Select-Object -ExpandProperty FullName)
-        }
-    } else {
-        foreach ($sid in @($script:Cfg['StationIds'])) {
-            $p = Join-Path $script:WatchRootFull $sid
-            if (Test-Path -LiteralPath $p -PathType Container) { $stations += $p }
-        }
+
+    if (-not (Test-Path -LiteralPath $script:WatchRootFull -PathType Container)) {
+        Write-WatchLog -Status '信息' -Message 'startup scan done; WatchRoot missing'
+        return
     }
-    foreach ($st in $stations) {
-        $partDir = Join-Path $st $part
-        if (-not (Test-Path -LiteralPath $partDir -PathType Container)) { continue }
-        $files = Get-ChildItem -LiteralPath $partDir -File -Recurse:([bool]$script:Cfg['IncludeSubfoldersUnderPart']) -ErrorAction SilentlyContinue |
+
+    # 递归找所有 partReceived 目录（支持 Line_192\yyyy\MM\dd\站位\partReceived）
+    $partDirs = @(Get-ChildItem -LiteralPath $script:WatchRootFull -Directory -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name.Equals($part, [System.StringComparison]::OrdinalIgnoreCase) })
+
+    foreach ($partDir in $partDirs) {
+        # 站位 = partReceived 的父目录名
+        $station = $partDir.Parent.Name
+        if (-not (Test-StationAllowed -StationId $station)) { continue }
+
+        $files = Get-ChildItem -LiteralPath $partDir.FullName -File -Recurse:([bool]$script:Cfg['IncludeSubfoldersUnderPart']) -ErrorAction SilentlyContinue |
             Where-Object {
                 $_.Name.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase) -and
                 $script:ExtSet.ContainsKey($_.Extension.ToLowerInvariant())
             }
         foreach ($f in $files) {
-            Invoke-ProcessFile -Path $f.FullName
             $count++
+            if (Test-IsTargetFile -FullPath $f.FullName) {
+                Invoke-ProcessFile -Path $f.FullName
+                $matched++
+            }
         }
     }
-    Write-WatchLog -Status '信息' -Message ("startup scan done; candidates={0}" -f $count)
+    Write-WatchLog -Status '信息' -Message ("startup scan done; candidates={0}; matched={1}; partDirs={2}" -f $count, $matched, $partDirs.Count)
 }
+
 
 function Clear-OldDebounce {
     $cut = (Get-Date).AddMinutes(-10)

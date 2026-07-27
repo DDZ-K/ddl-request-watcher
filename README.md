@@ -33,6 +33,22 @@ Win10 目录监控：从产线 **Line_192**（可配置）起，监视各站位 
 
 
 
+
+## 源目录真实结构（带日期层）
+
+产线实际路径是：
+
+```text
+Line_192\yyyy\MM\dd\站位号\partReceived\ES-1\Request_*.xml
+```
+
+例如：
+
+```text
+\10.179.248.17lr\logfiles\...\Line_19260_1_1_1\partReceived\ES-1```
+
+`WatchRoot` 仍指到 **Line_192**。v1.0.4+ 会在其下递归查找 `partReceived`，不再要求站位紧挨 Line_192。
+
 ## UNC 网络路径（推荐，不用映射盘）
 
 `WatchRoot` 可直接写 IP 共享，不必映射 Y:：
