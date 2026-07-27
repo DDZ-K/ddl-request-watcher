@@ -2,7 +2,7 @@
 
 - Full English UI/logs/code
 - Clean folders: root main+config, scripts/, service/, tools/bin/, tests/, docs/
-- Features unchanged: UNC, date folders, only-new-after-start, 1s poll
+- Features unchanged: UNC, only-new-after-start, 1s poll
 
 ### Use
 1. Edit config.json

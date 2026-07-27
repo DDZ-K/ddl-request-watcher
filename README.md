@@ -63,7 +63,7 @@ Use **forward slashes** in JSON, or UNC as `"\\\\server\\share\\path"`.
 - Event + poll (UNC: poll-only if FileSystemWatcher fails)
 - Readiness: min size + stable size + unlock + XML magic
 - Default **copy** (source kept)
-- Relative path under output (includes `yyyy\MM\dd\...` when present)
+- Relative path under output begins at the station folder; source `yyyy\MM\dd` folders are not copied
 - Same-size skip; conflict names `name (1).xml`
 
 ## Windows service

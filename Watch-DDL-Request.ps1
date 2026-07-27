@@ -1,7 +1,7 @@
 ﻿# ============================================================================
 # DDL Request XML Watcher (Windows 10 / PowerShell 5.1)
 # ----------------------------------------------------------------------------
-# Watch Line_192 (optional yyyy\MM\dd) \ station \ partReceived \ ** \ Request_*.xml
+# Watch Line_192 \ [optional yyyy\MM\dd] \ station \ partReceived \ ** \ Request_*.xml
 # Copy completed files to OutputRoot (source kept). Optional Windows service.
 #
 # Config: config.json next to this script
@@ -27,9 +27,7 @@ $DefaultConfig = @{
     FileExtensions             = @('.xml')
     PreserveRelativePath       = $true
     CopyNotMove                = $true
-    UseDateFolders             = $false
-    DateFolderFrom             = 'Now'   # LastWriteTime | Now
-    DateFolderStyle            = 'ymd'   # ymd | dash
+
     IncludeSubfoldersUnderPart = $true
     SkipIfSameSizeExists       = $true
     ReadyBudgetMs              = 800
@@ -161,7 +159,7 @@ function Get-MergedConfig {
     }
 
     foreach ($bk in @(
-            'PreserveRelativePath', 'CopyNotMove', 'UseDateFolders',
+            'PreserveRelativePath', 'CopyNotMove',
             'IncludeSubfoldersUnderPart', 'SkipIfSameSizeExists', 'StartupScan', 'OnlyNewAfterStart'
         )) {
         if ($cfg.ContainsKey($bk)) {
@@ -431,40 +429,27 @@ function Wait-FileReady {
 }
 
 function Get-DestDirectory {
-    param([string]$SourcePath, [datetime]$Stamp)
+    param([string]$SourcePath)
     $destDir = $script:OutputRootFull
 
-    if ([bool]$script:Cfg['UseDateFolders']) {
-        $from = ([string]$script:Cfg['DateFolderFrom']).ToLowerInvariant()
-        $dt = if ($from -eq 'lastwritetime') {
-            try { (Get-Item -LiteralPath $SourcePath -Force).LastWriteTime } catch { $Stamp }
-        } else { $Stamp }
-        $style = ([string]$script:Cfg['DateFolderStyle']).ToLowerInvariant()
-        if ($style -eq 'dash') {
-            $destDir = Join-Path $destDir ($dt.ToString('yyyy-MM-dd'))
-        } else {
-            $destDir = Join-Path $destDir ($dt.ToString('yyyy'))
-            $destDir = Join-Path $destDir ($dt.ToString('MM'))
-            $destDir = Join-Path $destDir ($dt.ToString('dd'))
-        }
-    }
-
     if ([bool]$script:Cfg['PreserveRelativePath']) {
-        $root = $script:WatchRootFull.TrimEnd([char]92, [char]47)
-        $full = Normalize-FsPath -Path $SourcePath
-        $rel = $full.Substring($root.Length).TrimStart([char]92, [char]47)
-        $relDir = [System.IO.Path]::GetDirectoryName($rel)
-        if (-not [string]::IsNullOrWhiteSpace($relDir)) {
-            $destDir = Join-Path $destDir $relDir
+        $parts = @(Get-RelParts -FullPath $SourcePath)
+        $partName = [string]$script:Cfg['PartFolderName']
+        $pi = Find-PartReceivedIndex -Parts $parts -PartName $partName
+        if ($pi -ge 1) {
+            $relativeParts = @($parts[($pi - 1)..($parts.Count - 2)])
+            if ($relativeParts.Count -gt 0) {
+                $destDir = Join-Path $destDir ([System.IO.Path]::Combine([string[]]$relativeParts))
+            }
         }
     }
     return $destDir
 }
 
 function Get-PrimaryOutputPath {
-    param([string]$SourcePath, [datetime]$Stamp)
+    param([string]$SourcePath)
     $name = [System.IO.Path]::GetFileName($SourcePath)
-    $destDir = Get-DestDirectory -SourcePath $SourcePath -Stamp $Stamp
+    $destDir = Get-DestDirectory -SourcePath $SourcePath
     if (-not (Test-Path -LiteralPath $destDir -PathType Container)) {
         New-Item -ItemType Directory -Path $destDir -Force | Out-Null
     }
@@ -472,9 +457,9 @@ function Get-PrimaryOutputPath {
 }
 
 function Get-OutputPath {
-    param([string]$SourcePath, [datetime]$Stamp)
+    param([string]$SourcePath)
     $name = [System.IO.Path]::GetFileName($SourcePath)
-    $destDir = Get-DestDirectory -SourcePath $SourcePath -Stamp $Stamp
+    $destDir = Get-DestDirectory -SourcePath $SourcePath
     if (-not (Test-Path -LiteralPath $destDir -PathType Container)) {
         New-Item -ItemType Directory -Path $destDir -Force | Out-Null
     }
@@ -531,7 +516,7 @@ function Invoke-ProcessFile {
     $ready = Wait-FileReady -Path $full
     if (-not $ready.Ok) { return }
 
-    $destPrimary = Get-PrimaryOutputPath -SourcePath $full -Stamp (Get-Date)
+    $destPrimary = Get-PrimaryOutputPath -SourcePath $full
     if ([bool]$script:Cfg['SkipIfSameSizeExists'] -and (Test-Path -LiteralPath $destPrimary -PathType Leaf)) {
         try {
             $ds = [int64](Get-Item -LiteralPath $destPrimary -Force).Length
@@ -544,7 +529,7 @@ function Invoke-ProcessFile {
         } catch { }
     }
 
-    $dest = Get-OutputPath -SourcePath $full -Stamp (Get-Date)
+    $dest = Get-OutputPath -SourcePath $full
     try {
         if ([bool]$script:Cfg['CopyNotMove']) {
             [System.IO.File]::Copy($full, $dest, $false)

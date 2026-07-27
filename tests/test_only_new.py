@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Quick layout test: date folders + only-new after start."""
+"""Quick layout test: source date folders are omitted + only-new after start."""
 import json
 import os
 import shutil
@@ -80,6 +80,12 @@ print("new", new_out)
 cfg_path.write_text(bak, encoding="utf-8")
 shutil.rmtree(watch.parent, ignore_errors=True)
 shutil.rmtree(out, ignore_errors=True)
-ok = (not old_out) and bool(new_out) and ("E:\\path\\to" not in o)
+expected_new = out / "0100_1_1_1" / "partReceived" / "ES-1" / "Request_new.xml"
+ok = (
+    (not old_out)
+    and new_out == [expected_new]
+    and not any("2026" in path.parts for path in new_out)
+    and ("E:\\path\\to" not in o)
+)
 print("PASS" if ok else "FAIL")
 raise SystemExit(0 if ok else 1)

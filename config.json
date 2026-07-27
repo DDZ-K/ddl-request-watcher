@@ -8,7 +8,7 @@
   "FileExtensions": [".xml"],
   "PreserveRelativePath": true,
   "CopyNotMove": true,
-  "UseDateFolders": false,
+
   "IncludeSubfoldersUnderPart": true,
   "SkipIfSameSizeExists": true,
   "ReadyBudgetMs": 800,
