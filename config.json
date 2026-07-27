@@ -1,15 +1,11 @@
 {
-  "WatchRoot": "\\\\10.179.248.17\\alr\\logfiles\\DirectDataLink_Underfill\\XML_Sorted\\Line_192",
+  "WatchRoot": "//10.179.248.17/alr/logfiles/DirectDataLink_Underfill/XML_Sorted/Line_192",
   "OutputRoot": "C:/VI/VIxml",
-  "StationIds": [
-    "0100_1_1_1"
-  ],
+  "StationIds": ["0100_1_1_1"],
   "StationIdMode": "list",
   "PartFolderName": "partReceived",
   "FileNamePrefix": "Request_",
-  "FileExtensions": [
-    ".xml"
-  ],
+  "FileExtensions": [".xml"],
   "PreserveRelativePath": true,
   "CopyNotMove": true,
   "UseDateFolders": false,

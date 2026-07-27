@@ -1,19 +1,16 @@
-' ============================================================================
-' 双击启动：DDL Request 监控（完全隐藏窗口）
-' 防多开；不弹窗。状态看 Status-Watcher.ps1 或 watch_log.txt
-' 不写入开机启动（要用服务请运行 安装服务.bat）
-' ============================================================================
+' Silent start (no console window). For Task Scheduler only.
+' Status: scripts\Status.ps1 or watch_log.txt
 Option Explicit
 
-Dim fso, sh, scriptDir, ps1, cmd
+Dim fso, sh, root, ps1, cmd
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set sh  = CreateObject("WScript.Shell")
 
-scriptDir = fso.GetParentFolderName(WScript.ScriptFullName)
-ps1 = scriptDir & "\Watch-DDL-Request.ps1"
+root = fso.GetParentFolderName(fso.GetParentFolderName(WScript.ScriptFullName))
+ps1 = root & "\Watch-DDL-Request.ps1"
 
 If Not fso.FileExists(ps1) Then
-  MsgBox "找不到主脚本:" & vbCrLf & ps1, vbCritical, "ddl-request-watcher"
+  MsgBox "Missing main script:" & vbCrLf & ps1, vbCritical, "ddl-request-watcher"
   WScript.Quit 1
 End If
 
@@ -24,7 +21,7 @@ End If
 cmd = "powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass " & _
       "-WindowStyle Hidden -File """ & ps1 & """"
 
-sh.CurrentDirectory = scriptDir
+sh.CurrentDirectory = root
 sh.Run cmd, 0, False
 WScript.Quit 0
 

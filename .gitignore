@@ -1,11 +1,8 @@
 watch_log.txt
-rename_log.txt
 logs/
 *.log
+_test_*/
+_t_*/
+__pycache__/
 .DS_Store
 Thumbs.db
-_test_*/
-__pycache__/
-tools/_extract_nssm.py
-tools/nssm.zip
-tools/nssm-*/

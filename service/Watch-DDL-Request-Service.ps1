@@ -1,9 +1,9 @@
 ﻿#Requires -Version 5.1
-# 服务入口：捕获异常，避免 NSSM 一启动就 STOPPED
+# Service wrapper: keep process alive if main script exits/throws
 $ErrorActionPreference = 'Continue'
-$ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$Main = Join-Path $ScriptDir 'Watch-DDL-Request.ps1'
-$Log = Join-Path $ScriptDir 'logs\service-wrapper.log'
+$Root = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+$Main = Join-Path $Root 'Watch-DDL-Request.ps1'
+$Log = Join-Path $Root 'logs\service-wrapper.log'
 
 function Write-WrapLog([string]$Msg) {
     try {
@@ -22,15 +22,14 @@ if (-not (Test-Path -LiteralPath $Main -PathType Leaf)) {
     exit 1
 }
 
-Write-WrapLog 'service wrapper start'
+Set-Location -LiteralPath $Root
+Write-WrapLog ("service wrapper start root={0}" -f $Root)
+
 while ($true) {
     try {
         Write-WrapLog 'launch Watch-DDL-Request.ps1'
-        # 同进程点用主脚本（. 点源），这样服务内保持一个 powershell 常驻
-        # 若主脚本正常 while 循环，不会返回；若 throw/exit 则捕获后重启
         & $Main
-        $code = $LASTEXITCODE
-        Write-WrapLog ("main returned exit={0}" -f $code)
+        Write-WrapLog ("main returned exit={0}" -f $LASTEXITCODE)
     } catch {
         Write-WrapLog ("main exception: {0}" -f $_.Exception.Message)
     }
