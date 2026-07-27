@@ -1,5 +1,5 @@
 {
-  "WatchRoot": "\\10.179.248.17\\alr\\logfiles\\DirectDataLink_Underfill\\XML_Sorted\\Line_192",
+  "WatchRoot": "\\\\10.179.248.17\\alr\\logfiles\\DirectDataLink_Underfill\\XML_Sorted\\Line_192",
   "OutputRoot": "C:/VI/VIxml",
   "StationIds": [
     "0100_1_1_1"
@@ -13,8 +13,6 @@
   "PreserveRelativePath": true,
   "CopyNotMove": true,
   "UseDateFolders": false,
-  "DateFolderFrom": "Now",
-  "DateFolderStyle": "ymd",
   "IncludeSubfoldersUnderPart": true,
   "SkipIfSameSizeExists": true,
   "ReadyBudgetMs": 800,
@@ -24,7 +22,9 @@
   "MaxRetries": 12,
   "DebounceMs": 300,
   "MinFileBytes": 16,
-  "StartupScan": true,
-  "PollIntervalSec": 0,
+  "StartupScan": false,
+  "OnlyNewAfterStart": true,
+  "NewFileGraceSec": 1,
+  "PollIntervalSec": 1,
   "MaxLogLines": 300
 }

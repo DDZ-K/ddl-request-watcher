@@ -1,3 +1,19 @@
+
+## 只拷启动后的新文件 + 1 秒轮询（v1.0.5）
+
+```json
+{
+  "StartupScan": false,
+  "OnlyNewAfterStart": true,
+  "NewFileGraceSec": 1,
+  "PollIntervalSec": 1
+}
+```
+
+- `StartupScan=false`：启动时不扫历史
+- `OnlyNewAfterStart=true`：只处理**打开脚本之后**新建/修改的文件（按文件时间）
+- `PollIntervalSec=1`：每 1 秒扫描一次（网络 UNC 推荐）
+
 # ddl-request-watcher
 
 Win10 目录监控：从产线 **Line_192**（可配置）起，监视各站位 `partReceived` 下的 **Request_*.xml**，写完后**复制**到输出目录（源文件不动）。

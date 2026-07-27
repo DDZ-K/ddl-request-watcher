@@ -42,9 +42,11 @@ $DefaultConfig = @{
     MaxRetries                 = 12
     DebounceMs                 = 300
     MinFileBytes               = 16
-    StartupScan                = $true
+    StartupScan                = $false  # 不扫历史；启动全量扫仅当 true
+    OnlyNewAfterStart         = $true  # 只处理启动时刻之后新建/修改的文件
+    NewFileGraceSec           = 1     # 时钟偏差宽限（秒）
     # >0 时额外定时全量扫描（秒）；0=仅事件
-    PollIntervalSec            = 0
+    PollIntervalSec            = 1     # 秒；1=每秒扫；0=仅事件(本地盘)
     MaxLogLines                = 300
 }
 
@@ -64,6 +66,7 @@ $script:ExtSet = $null
 $script:StationSet = $null
 $script:WatchRootFull = $null
 $script:OutputRootFull = $null
+$script:SessionStart = $null
 
 function ConvertTo-Hashtable {
     param([Parameter(ValueFromPipeline = $true)] $InputObject)
@@ -158,7 +161,7 @@ function Get-MergedConfig {
     }
     foreach ($bk in @(
             'PreserveRelativePath', 'CopyNotMove', 'UseDateFolders',
-            'IncludeSubfoldersUnderPart', 'SkipIfSameSizeExists', 'StartupScan'
+            'IncludeSubfoldersUnderPart', 'SkipIfSameSizeExists', 'StartupScan', 'OnlyNewAfterStart'
         )) {
         if ($cfg.ContainsKey($bk)) {
             $v = $cfg[$bk]
@@ -171,7 +174,7 @@ function Get-MergedConfig {
     }
     foreach ($ik in @(
             'ReadyBudgetMs', 'SizeStableChecks', 'SizeStableIntervalMs', 'RetryDelayMs',
-            'MaxRetries', 'DebounceMs', 'MinFileBytes', 'PollIntervalSec', 'MaxLogLines'
+            'MaxRetries', 'DebounceMs', 'MinFileBytes', 'PollIntervalSec', 'MaxLogLines', 'NewFileGraceSec'
         )) {
         if ($cfg.ContainsKey($ik)) {
             $cfg[$ik] = [int]$cfg[$ik]
@@ -238,7 +241,6 @@ function Test-IsUnderPath {
     }
 }
 
-
 function Get-RelParts {
     param([string]$FullPath)
     $full = Normalize-FsPath -Path $FullPath
@@ -291,7 +293,6 @@ function Get-StationIdFromPath {
     }
 }
 
-
 function Test-StationAllowed {
     param([string]$StationId)
     if ([string]::IsNullOrWhiteSpace($StationId)) { return $false }
@@ -309,7 +310,6 @@ function Test-IsTargetFile {
     param([string]$FullPath)
     if ([string]::IsNullOrWhiteSpace($FullPath)) { return $false }
     if (Test-IsUnderPath -Child $FullPath -Parent $script:OutputRootFull) { return $false }
-
     $name = [System.IO.Path]::GetFileName($FullPath)
     $ext = [System.IO.Path]::GetExtension($FullPath).ToLowerInvariant()
     $prefix = [string]$script:Cfg['FileNamePrefix']
@@ -317,7 +317,6 @@ function Test-IsTargetFile {
         return $false
     }
     if (-not $script:ExtSet.ContainsKey($ext)) { return $false }
-
     $parts = @(Get-RelParts -FullPath $FullPath)
     $partName = [string]$script:Cfg['PartFolderName']
     $pi = Find-PartReceivedIndex -Parts $parts -PartName $partName
@@ -325,17 +324,14 @@ function Test-IsTargetFile {
     # 即 partReceived 后至少还有文件名一段
     if ($pi -lt 1) { return $false }
     if ($parts.Count -lt ($pi + 2)) { return $false }
-
     $station = $parts[$pi - 1]
     if (-not (Test-StationAllowed -StationId $station)) { return $false }
-
     if (-not [bool]$script:Cfg['IncludeSubfoldersUnderPart']) {
         # station\partReceived\file.xml only (no subfolder under part)
         if ($parts.Count -ne ($pi + 2)) { return $false }
     }
     return $true
 }
-
 
 function Test-FileUnlocked {
     param([string]$Path)
@@ -509,6 +505,24 @@ function Invoke-ProcessFile {
         return
     }
     if (-not (Test-IsTargetFile -FullPath $full)) { return }
+
+    # 只拷贝本脚本启动之后新建/修改的文件（不回溯历史）
+    if ([bool]$script:Cfg['OnlyNewAfterStart'] -and $null -ne $script:SessionStart) {
+        try {
+            $item = Get-Item -LiteralPath $full -Force
+            $ft = $item.LastWriteTime
+            if ($item.CreationTime -gt $ft) { $ft = $item.CreationTime }
+            $grace = [int]$script:Cfg['NewFileGraceSec']
+            if ($grace -lt 0) { $grace = 0 }
+            $cutoff = $script:SessionStart.AddSeconds(-$grace)
+            if ($ft -lt $cutoff) {
+                return
+            }
+        } catch {
+            return
+        }
+    }
+
     $key = $full.ToLowerInvariant()
     $now = Get-Date
     if ($script:DebounceMap.ContainsKey($key)) {
@@ -565,23 +579,18 @@ function Invoke-StartupScan {
     $part = [string]$script:Cfg['PartFolderName']
     $count = 0
     $matched = 0
-
     Write-WatchLog -Status '信息' -Message 'startup scan begin'
-
     if (-not (Test-Path -LiteralPath $script:WatchRootFull -PathType Container)) {
         Write-WatchLog -Status '信息' -Message 'startup scan done; WatchRoot missing'
         return
     }
-
     # 递归找所有 partReceived 目录（支持 Line_192\yyyy\MM\dd\站位\partReceived）
     $partDirs = @(Get-ChildItem -LiteralPath $script:WatchRootFull -Directory -Recurse -ErrorAction SilentlyContinue |
             Where-Object { $_.Name.Equals($part, [System.StringComparison]::OrdinalIgnoreCase) })
-
     foreach ($partDir in $partDirs) {
         # 站位 = partReceived 的父目录名
         $station = $partDir.Parent.Name
         if (-not (Test-StationAllowed -StationId $station)) { continue }
-
         $files = Get-ChildItem -LiteralPath $partDir.FullName -File -Recurse:([bool]$script:Cfg['IncludeSubfoldersUnderPart']) -ErrorAction SilentlyContinue |
             Where-Object {
                 $_.Name.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase) -and
@@ -597,7 +606,6 @@ function Invoke-StartupScan {
     }
     Write-WatchLog -Status '信息' -Message ("startup scan done; candidates={0}; matched={1}; partDirs={2}" -f $count, $matched, $partDirs.Count)
 }
-
 
 function Clear-OldDebounce {
     $cut = (Get-Date).AddMinutes(-10)
@@ -652,12 +660,14 @@ $script:WatchRootFull = $wr
 $script:OutputRootFull = $or
 Write-Host ("[CONF] WatchRoot = {0}" -f $script:WatchRootFull) -ForegroundColor DarkGray
 Write-Host ("[CONF] OutputRoot= {0}" -f $script:OutputRootFull) -ForegroundColor DarkGray
+$script:SessionStart = Get-Date
+Write-Host ("[CONF] SessionStart={0:yyyy-MM-dd HH:mm:ss} OnlyNew={1} StartupScan={2} Poll={3}s" -f $script:SessionStart, $script:Cfg['OnlyNewAfterStart'], $script:Cfg['StartupScan'], $script:Cfg['PollIntervalSec']) -ForegroundColor DarkGray
 if ($script:WatchRootFull.StartsWith('\')) {
     Write-Host '[CONF] UNC WatchRoot enabled (no drive letter needed)' -ForegroundColor DarkCyan
     # 网络路径上 FileSystemWatcher 常丢事件：未配置轮询时自动 15 秒扫一次
     if ([int]$script:Cfg['PollIntervalSec'] -le 0) {
-        $script:Cfg['PollIntervalSec'] = 15
-        Write-Host '[CONF] PollIntervalSec auto=15s for UNC reliability' -ForegroundColor DarkCyan
+        $script:Cfg['PollIntervalSec'] = 1
+        Write-Host '[CONF] PollIntervalSec auto=1s for UNC reliability' -ForegroundColor DarkCyan
     }
 }
 $script:ExtSet = @{}
