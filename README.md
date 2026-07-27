@@ -51,14 +51,18 @@ Win10 目录监控：从产线 **Line_192**（可配置）起，监视各站位 
 
 ## 运行方式
 
+> **工位机请优先双击英文 bat**（避免部分系统对中文文件名/编码不兼容）：
+> `START.bat` / `STOP.bat` / `INSTALL-SERVICE.bat` / `UNINSTALL-SERVICE.bat`  
+> 中文名 bat 只是转调英文入口。所有 `.bat` 必须是 **CRLF** 换行。
+
 | 文件 | 作用 |
 |------|------|
-| **`启动监控.bat`** | 前台窗口运行（推荐调试） |
+| **`START.bat`**（或 `启动监控.bat`） | 前台窗口运行（推荐调试） |
 | `Start-Silent.vbs` / `启动监控.vbs` | 无窗口后台 |
-| `停止监控.vbs` / `Stop-Watcher.ps1` | 停止进程 |
+| **`STOP.bat`** / `停止监控.vbs` / `Stop-Watcher.ps1` | 停止进程 |
 | `Status-Watcher.ps1` | 是否在跑 |
-| **`安装服务.bat`** | **管理员** → NSSM 安装并启动服务（自动启动） |
-| **`卸载服务.bat`** | **管理员** → 停止并删除服务 |
+| **`INSTALL-SERVICE.bat`**（或 `安装服务.bat`） | **管理员** → NSSM 安装并启动服务 |
+| **`UNINSTALL-SERVICE.bat`**（或 `卸载服务.bat`） | **管理员** → 停止并删除服务 |
 
 服务名：`DDL-Request-Watcher`  
 服务日志：`logs\service-stdout.log` / `service-stderr.log`  
