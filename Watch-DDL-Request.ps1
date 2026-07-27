@@ -505,7 +505,6 @@ function Invoke-ProcessFile {
         return
     }
     if (-not (Test-IsTargetFile -FullPath $full)) { return }
-
     # 只拷贝本脚本启动之后新建/修改的文件（不回溯历史）
     if ([bool]$script:Cfg['OnlyNewAfterStart'] -and $null -ne $script:SessionStart) {
         try {
@@ -522,7 +521,6 @@ function Invoke-ProcessFile {
             return
         }
     }
-
     $key = $full.ToLowerInvariant()
     $now = Get-Date
     if ($script:DebounceMap.ContainsKey($key)) {
@@ -573,29 +571,37 @@ function Invoke-ProcessFile {
     }
 }
 
-function Invoke-StartupScan {
-    if (-not [bool]$script:Cfg['StartupScan']) { return }
+function Invoke-FolderScan {
+    param(
+        [string]$Reason = 'scan'
+    )
     $prefix = [string]$script:Cfg['FileNamePrefix']
     $part = [string]$script:Cfg['PartFolderName']
     $count = 0
     $matched = 0
-    Write-WatchLog -Status '信息' -Message 'startup scan begin'
     if (-not (Test-Path -LiteralPath $script:WatchRootFull -PathType Container)) {
-        Write-WatchLog -Status '信息' -Message 'startup scan done; WatchRoot missing'
+        Write-WatchLog -Status '信息' -Message ("{0}: WatchRoot not ready" -f $Reason)
         return
     }
-    # 递归找所有 partReceived 目录（支持 Line_192\yyyy\MM\dd\站位\partReceived）
-    $partDirs = @(Get-ChildItem -LiteralPath $script:WatchRootFull -Directory -Recurse -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name.Equals($part, [System.StringComparison]::OrdinalIgnoreCase) })
+    $partDirs = @()
+    try {
+        $partDirs = @(Get-ChildItem -LiteralPath $script:WatchRootFull -Directory -Recurse -ErrorAction SilentlyContinue |
+                Where-Object { $_.Name.Equals($part, [System.StringComparison]::OrdinalIgnoreCase) })
+    } catch {
+        Write-WatchLog -Status '失败' -Message ("{0}: list partReceived failed: {1}" -f $Reason, $_.Exception.Message)
+        return
+    }
     foreach ($partDir in $partDirs) {
-        # 站位 = partReceived 的父目录名
         $station = $partDir.Parent.Name
         if (-not (Test-StationAllowed -StationId $station)) { continue }
-        $files = Get-ChildItem -LiteralPath $partDir.FullName -File -Recurse:([bool]$script:Cfg['IncludeSubfoldersUnderPart']) -ErrorAction SilentlyContinue |
-            Where-Object {
-                $_.Name.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase) -and
-                $script:ExtSet.ContainsKey($_.Extension.ToLowerInvariant())
-            }
+        $files = @()
+        try {
+            $files = @(Get-ChildItem -LiteralPath $partDir.FullName -File -Recurse:([bool]$script:Cfg['IncludeSubfoldersUnderPart']) -ErrorAction SilentlyContinue |
+                Where-Object {
+                    $_.Name.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase) -and
+                    $script:ExtSet.ContainsKey($_.Extension.ToLowerInvariant())
+                })
+        } catch { continue }
         foreach ($f in $files) {
             $count++
             if (Test-IsTargetFile -FullPath $f.FullName) {
@@ -604,7 +610,18 @@ function Invoke-StartupScan {
             }
         }
     }
-    Write-WatchLog -Status '信息' -Message ("startup scan done; candidates={0}; matched={1}; partDirs={2}" -f $count, $matched, $partDirs.Count)
+    # 轮询时少刷日志：仅有匹配或每 60 次打印
+    if ($matched -gt 0 -or $Reason -eq 'startup') {
+        Write-WatchLog -Status '信息' -Message ("{0} done; candidates={1}; matched={2}; partDirs={3}" -f $Reason, $count, $matched, $partDirs.Count)
+    }
+}
+
+function Invoke-StartupScan {
+    if (-not [bool]$script:Cfg['StartupScan']) {
+        Write-WatchLog -Status '信息' -Message 'startup scan skipped (StartupScan=false; only new files after start)'
+        return
+    }
+    Invoke-FolderScan -Reason 'startup'
 }
 
 function Clear-OldDebounce {
@@ -712,19 +729,39 @@ Write-Host " Close window / Ctrl+C / service stop = exit"
 Write-Host "========================================" -ForegroundColor Cyan
 Write-WatchLog -Status '信息' -Message ("服务启动 watch={0} out={1}" -f $script:WatchRootFull, $script:OutputRootFull)
 Invoke-StartupScan
-$watcher = New-Object System.IO.FileSystemWatcher
-$watcher.Path = $script:WatchRootFull
-$watcher.IncludeSubdirectories = $true
-$watcher.Filter = '*.*'
-$watcher.NotifyFilter = [IO.NotifyFilters]::FileName -bor [IO.NotifyFilters]::DirectoryName -bor [IO.NotifyFilters]::LastWrite -bor [IO.NotifyFilters]::Size
-$watcher.InternalBufferSize = 65536
-$watcher.EnableRaisingEvents = $true
-Register-ObjectEvent $watcher Created -SourceIdentifier 'DDL.Created' | Out-Null
-Register-ObjectEvent $watcher Changed -SourceIdentifier 'DDL.Changed' | Out-Null
-Register-ObjectEvent $watcher Renamed -SourceIdentifier 'DDL.Renamed' | Out-Null
-Register-ObjectEvent $watcher Error   -SourceIdentifier 'DDL.Error'   | Out-Null
+$watcher = $null
+$script:UseWatcher = $false
+try {
+    if (Test-Path -LiteralPath $script:WatchRootFull -PathType Container) {
+        $watcher = New-Object System.IO.FileSystemWatcher
+        $watcher.Path = $script:WatchRootFull
+        $watcher.IncludeSubdirectories = $true
+        $watcher.Filter = '*.*'
+        $watcher.NotifyFilter = [IO.NotifyFilters]::FileName -bor [IO.NotifyFilters]::DirectoryName -bor [IO.NotifyFilters]::LastWrite -bor [IO.NotifyFilters]::Size
+        $watcher.InternalBufferSize = 65536
+        $watcher.EnableRaisingEvents = $true
+        Register-ObjectEvent $watcher Created -SourceIdentifier 'DDL.Created' | Out-Null
+        Register-ObjectEvent $watcher Changed -SourceIdentifier 'DDL.Changed' | Out-Null
+        Register-ObjectEvent $watcher Renamed -SourceIdentifier 'DDL.Renamed' | Out-Null
+        Register-ObjectEvent $watcher Error   -SourceIdentifier 'DDL.Error'   | Out-Null
+        $script:UseWatcher = $true
+        Write-Host '[CONF] FileSystemWatcher ON' -ForegroundColor DarkGray
+        Write-WatchLog -Status '信息' -Message 'FileSystemWatcher ON'
+    }
+} catch {
+    $script:UseWatcher = $false
+    Write-Host ("[CONF] FileSystemWatcher OFF: {0}" -f $_.Exception.Message) -ForegroundColor Yellow
+    Write-WatchLog -Status '信息' -Message ("FileSystemWatcher OFF, poll-only: {0}" -f $_.Exception.Message)
+}
 $lastPoll = Get-Date
 $pollSec = [int]$script:Cfg['PollIntervalSec']
+# 服务/UNC：无监视器时强制至少 1 秒轮询，避免空转后进程被误判
+if (-not $script:UseWatcher -and $pollSec -le 0) {
+    $pollSec = 1
+    $script:Cfg['PollIntervalSec'] = 1
+    Write-Host '[CONF] poll forced to 1s (no FileSystemWatcher)' -ForegroundColor Yellow
+}
+Write-WatchLog -Status '信息' -Message ("loop start watcher={0} poll={1}s" -f $script:UseWatcher, $pollSec)
 try {
     while ($true) {
         $evt = Wait-Event -Timeout 1
@@ -749,7 +786,7 @@ try {
         if ($pollSec -gt 0) {
             if (((Get-Date) - $lastPoll).TotalSeconds -ge $pollSec) {
                 $lastPoll = Get-Date
-                Invoke-StartupScan
+                Invoke-FolderScan -Reason 'poll'
             }
         }
         if (((Get-Date) - $script:LastGc).TotalMinutes -ge 5) {

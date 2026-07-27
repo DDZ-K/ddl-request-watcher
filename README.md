@@ -1,4 +1,18 @@
 
+## 服务装上却 STOPPED / 无法启动（v1.0.6）
+
+常见原因：
+1. **LocalSystem 访问不了** `\IP\共享`（映射盘 Y: 服务也看不见）
+2. 旧版在 UNC 上 `FileSystemWatcher` 抛错直接退出
+
+处理：
+1. 用 **v1.0.6+**，管理员重跑 `INSTALL-SERVICE.bat`（或 `安装服务.bat`）
+2. `services.msc` → **DDL-Request-Watcher** → 属性 → **登录** → 改为**能打开该共享的 Windows 账号**（填密码）→ 启动
+3. 看日志：`logs\service-stderr.log`、`logs\service-wrapper.log`、`watch_log.txt`
+
+前台调试仍用 `START.bat`（当前登录用户，一般有共享权限）。
+
+
 ## 只拷启动后的新文件 + 1 秒轮询（v1.0.5）
 
 ```json
