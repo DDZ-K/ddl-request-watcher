@@ -32,6 +32,27 @@ Win10 目录监控：从产线 **Line_192**（可配置）起，监视各站位 
 > 本工具**不会**自动写开机启动项；只有你主动运行「安装服务」才会注册服务。
 
 
+
+## UNC 网络路径（推荐，不用映射盘）
+
+`WatchRoot` 可直接写 IP 共享，不必映射 Y:：
+
+```json
+{
+  "WatchRoot": "//10.179.248.16/alr/logfiles/DirectDataLink_Underfill/XML_Sorted/Line_192",
+  "OutputRoot": "C:/VI/VIxml",
+  "StationIds": ["0100_1_1_1"]
+}
+```
+
+JSON 双反斜杠写法：
+
+`"WatchRoot": "\10.179.248.16lr\logfiles\DirectDataLink_Underfill\XML_Sorted\Line_192"`
+
+- 必须指到 **Line_192** 层
+- UNC 自动约 15 秒轮询（网络盘事件易丢）
+- 服务模式请用 UNC，不要用仅当前用户可见的映射盘
+
 ## 重要：config.json 路径写法
 
 JSON 里反斜杠必须写成 `\`，或直接用正斜杠 `/`（推荐）：

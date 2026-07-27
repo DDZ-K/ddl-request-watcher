@@ -131,7 +131,7 @@ function Get-MergedConfig {
             Write-Host ("  error: {0}" -f $parseErr) -ForegroundColor Red
             Write-Host '  Example UNC:   "WatchRoot": "\\\\10.179.248.17\\share\\Line_192"' -ForegroundColor Yellow
             Write-Host '  Example local: "OutputRoot": "C:\\\\VI\\\\VIxml"' -ForegroundColor Yellow
-            Write-Host '  Or slashes:    "OutputRoot": "C:/VI/VIxml"' -ForegroundColor Yellow
+            Write-Host '  Or slashes:    "WatchRoot": "//10.179.248.17/alr/logfiles/.../Line_192"  "OutputRoot": "C:/VI/VIxml"' -ForegroundColor Yellow
             throw "config.json parse failed"
         }
     }
@@ -229,23 +229,25 @@ function Write-WatchLog {
 function Test-IsUnderPath {
     param([string]$Child, [string]$Parent)
     try {
-        $c = [System.IO.Path]::GetFullPath($Child).TrimEnd('\', '/') + '\'
-        $p = [System.IO.Path]::GetFullPath($Parent).TrimEnd('\', '/') + '\'
+        $bs = [string][char]92
+        $c = (Normalize-FsPath -Path $Child).TrimEnd([char]92, [char]47) + $bs
+        $p = (Normalize-FsPath -Path $Parent).TrimEnd([char]92, [char]47) + $bs
         return $c.StartsWith($p, [System.StringComparison]::OrdinalIgnoreCase)
     } catch {
         return $false
     }
 }
 
+
 function Get-StationIdFromPath {
     param([string]$FullPath)
     try {
-        $full = [System.IO.Path]::GetFullPath($FullPath)
-        $root = $script:WatchRootFull.TrimEnd('\', '/')
+        $full = Normalize-FsPath -Path $FullPath
+        $root = $script:WatchRootFull.TrimEnd([char]92, [char]47)
         if (-not $full.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase)) {
             return $null
         }
-        $rel = $full.Substring($root.Length).TrimStart('\', '/')
+        $rel = $full.Substring($root.Length).TrimStart([char]92, [char]47)
         if ([string]::IsNullOrWhiteSpace($rel)) { return $null }
         $parts = $rel -split '[\\/]'
         if ($parts.Count -lt 1) { return $null }
@@ -254,6 +256,7 @@ function Get-StationIdFromPath {
         return $null
     }
 }
+
 
 function Test-StationAllowed {
     param([string]$StationId)
@@ -282,7 +285,7 @@ function Test-IsTargetFile {
     $station = Get-StationIdFromPath -FullPath $FullPath
     if (-not (Test-StationAllowed -StationId $station)) { return $false }
     $partName = [string]$script:Cfg['PartFolderName']
-    $full = [System.IO.Path]::GetFullPath($FullPath)
+    $full = Normalize-FsPath -Path $FullPath
     $root = $script:WatchRootFull.TrimEnd('\', '/')
     if ($full.Length -le $root.Length) { return $false }
     $rel = $full.Substring($root.Length).TrimStart('\', '/')
@@ -413,7 +416,7 @@ function Get-DestDirectory {
     }
     if ([bool]$script:Cfg['PreserveRelativePath']) {
         $root = $script:WatchRootFull.TrimEnd('\', '/')
-        $full = [System.IO.Path]::GetFullPath($SourcePath)
+        $full = Normalize-FsPath -Path $SourcePath
         $rel = $full.Substring($root.Length).TrimStart('\', '/')
         $relDir = [System.IO.Path]::GetDirectoryName($rel)
         if (-not [string]::IsNullOrWhiteSpace($relDir)) {
@@ -465,7 +468,7 @@ function Invoke-ProcessFile {
     param([string]$Path)
     $swAll = [System.Diagnostics.Stopwatch]::StartNew()
     try {
-        $full = [System.IO.Path]::GetFullPath($Path)
+        $full = Normalize-FsPath -Path $Path
     } catch {
         return
     }
@@ -566,6 +569,33 @@ function Clear-OldDebounce {
     }
 }
 
+function Normalize-FsPath {
+    param([string]$Path)
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $Path }
+    $p = $Path.Trim().Trim('"')
+    $bs = [string][char]92
+    # 正斜杠 -> 反斜杠；支持 //10.1.2.3/share/... 
+    $p = $p.Replace('/', $bs)
+    # JSON "\server\share" 解析后常变成 \server\share —— 补成 UNC \server\share
+    if ($p.Length -ge 2 -and $p[0] -eq [char]92 -and $p[1] -ne [char]92) {
+        $p = $bs + $p
+    }
+    if ($p.StartsWith($bs + $bs)) {
+        # UNC: collapse repeated separators in the body
+        $serverAndRest = $p.Substring(2)
+        while ($serverAndRest.Contains($bs + $bs)) {
+            $serverAndRest = $serverAndRest.Replace($bs + $bs, $bs)
+        }
+        $p = $bs + $bs + $serverAndRest.TrimEnd([char]92)
+        return $p
+    }
+    try {
+        return [System.IO.Path]::GetFullPath($p)
+    } catch {
+        return $p
+    }
+}
+
 # -------------------- main --------------------
 $script:Cfg = Get-MergedConfig
 $wr = [string]$script:Cfg['WatchRoot']
@@ -574,20 +604,22 @@ if ([string]::IsNullOrWhiteSpace($wr) -or [string]::IsNullOrWhiteSpace($or)) {
     Write-Host '[ERROR] WatchRoot and OutputRoot must be set in config.json' -ForegroundColor Red
     throw 'WatchRoot/OutputRoot empty'
 }
-# allow C:/VI/...
-$wr = $wr.Trim().Replace('/', '\')
-$or = $or.Trim().Replace('/', '\')
+$wr = Normalize-FsPath -Path $wr
+$or = Normalize-FsPath -Path $or
 $script:Cfg['WatchRoot'] = $wr
 $script:Cfg['OutputRoot'] = $or
-try {
-    $script:WatchRootFull = [System.IO.Path]::GetFullPath($wr)
-    $script:OutputRootFull = [System.IO.Path]::GetFullPath($or)
-} catch {
-    Write-Host ("[ERROR] invalid path in config.json: {0}" -f $_.Exception.Message) -ForegroundColor Red
-    throw
-}
+$script:WatchRootFull = $wr
+$script:OutputRootFull = $or
 Write-Host ("[CONF] WatchRoot = {0}" -f $script:WatchRootFull) -ForegroundColor DarkGray
 Write-Host ("[CONF] OutputRoot= {0}" -f $script:OutputRootFull) -ForegroundColor DarkGray
+if ($script:WatchRootFull.StartsWith('\')) {
+    Write-Host '[CONF] UNC WatchRoot enabled (no drive letter needed)' -ForegroundColor DarkCyan
+    # 网络路径上 FileSystemWatcher 常丢事件：未配置轮询时自动 15 秒扫一次
+    if ([int]$script:Cfg['PollIntervalSec'] -le 0) {
+        $script:Cfg['PollIntervalSec'] = 15
+        Write-Host '[CONF] PollIntervalSec auto=15s for UNC reliability' -ForegroundColor DarkCyan
+    }
+}
 $script:ExtSet = @{}
 foreach ($e in @($script:Cfg['FileExtensions'])) {
     $script:ExtSet[$e.ToLowerInvariant()] = $true
