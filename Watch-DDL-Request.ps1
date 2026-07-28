@@ -53,6 +53,9 @@ $ConfigPath = Join-Path $ScriptDir 'config.json'
 $LogFile = Join-Path $ScriptDir 'watch_log.txt'
 $script:LogWriteSinceTrim = 0
 $script:DebounceMap = @{}
+# Source path (lower) -> LastWriteTimeUtc.Ticks when successfully transferred once this session.
+# Destination delete must NOT trigger re-copy; only a newer source rewrite may reprocess.
+$script:HandledMap = @{}
 $script:LastGc = Get-Date
 $script:Cfg = $null
 $script:ExtSet = $null
@@ -486,6 +489,22 @@ function Invoke-ProcessFile {
 
     if (-not (Test-IsTargetFile -FullPath $full)) { return }
 
+    $key = $full.ToLowerInvariant()
+    $srcWriteTicks = 0L
+    try {
+        $srcWriteTicks = [int64](Get-Item -LiteralPath $full -Force).LastWriteTimeUtc.Ticks
+    } catch {
+        return
+    }
+
+    # Already transferred successfully this session (same or older source version).
+    # Even if OutputRoot file was deleted by another program, do NOT re-copy.
+    if ($script:HandledMap.ContainsKey($key)) {
+        $prev = [int64]$script:HandledMap[$key]
+        if ($srcWriteTicks -le $prev) { return }
+        # Source was rewritten after prior transfer — allow one more pass.
+    }
+
     # Only files created/modified after this session started
     if ([bool]$script:Cfg['OnlyNewAfterStart'] -and $null -ne $script:SessionStart) {
         try {
@@ -506,7 +525,6 @@ function Invoke-ProcessFile {
         }
     }
 
-    $key = $full.ToLowerInvariant()
     $now = Get-Date
     if ($script:DebounceMap.ContainsKey($key)) {
         $last = [datetime]$script:DebounceMap[$key]
@@ -522,7 +540,8 @@ function Invoke-ProcessFile {
             $ds = [int64](Get-Item -LiteralPath $destPrimary -Force).Length
             if ($ds -eq [int64]$ready.Size) {
                 $script:DebounceMap[$key] = Get-Date
-                $msgSkip = "same-size; ready={0}ms; total={1}ms" -f $ready.ReadyMs, $swAll.ElapsedMilliseconds
+                if ($srcWriteTicks -gt 0) { $script:HandledMap[$key] = $srcWriteTicks }
+                $msgSkip = "same-size; ready={0}ms; total={1}ms; once=1" -f $ready.ReadyMs, $swAll.ElapsedMilliseconds
                 Write-WatchLog -Status 'SKIP' -SourcePath $full -DestPath $destPrimary -Message $msgSkip
                 return
             }
@@ -543,7 +562,8 @@ function Invoke-ProcessFile {
         }
         if ($ok) {
             $script:DebounceMap[$key] = Get-Date
-            $msgOk = "copy={0}; ready={1}ms; total={2}ms; size={3}" -f ([bool]$script:Cfg['CopyNotMove']), $ready.ReadyMs, $swAll.ElapsedMilliseconds, $ready.Size
+            if ($srcWriteTicks -gt 0) { $script:HandledMap[$key] = $srcWriteTicks }
+            $msgOk = "copy={0}; ready={1}ms; total={2}ms; size={3}; once=1" -f ([bool]$script:Cfg['CopyNotMove']), $ready.ReadyMs, $swAll.ElapsedMilliseconds, $ready.Size
             Write-WatchLog -Status 'OK' -SourcePath $full -DestPath $dest -Message $msgOk
         } else {
             $msgBad = "post-check failed; ready={0}ms" -f $ready.ReadyMs
@@ -617,6 +637,12 @@ function Clear-OldDebounce {
         if ([datetime]$script:DebounceMap[$k] -lt $cut) {
             $script:DebounceMap.Remove($k)
         }
+    }
+    # HandledMap is intentionally kept for the whole session so deleted destinations
+    # are never re-copied. Cap size only if extremely large (unlikely for Request XML).
+    if ($script:HandledMap.Count -gt 50000) {
+        $script:HandledMap.Clear()
+        Write-WatchLog -Status 'INFO' -Message 'HandledMap cleared (cap 50000); destinations may re-copy until next success'
     }
 }
 

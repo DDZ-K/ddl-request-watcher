@@ -65,6 +65,7 @@ Use **forward slashes** in JSON, or UNC as `"\\\\server\\share\\path"`.
 - Default **copy** (source kept)
 - Relative path under output begins at the station folder; source `yyyy\MM\dd` folders are not copied
 - Same-size skip; conflict names `name (1).xml`
+- **One-shot per source version (session):** after a successful transfer (or same-size skip), the source path is marked handled. Polling will **not** re-copy if you delete the file under `OutputRoot`. Only a **newer rewrite** of the same source file can be transferred again. Restart the watcher to clear handled memory.
 
 ## Windows service
 
